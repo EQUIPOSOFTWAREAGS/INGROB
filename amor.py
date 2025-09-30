@@ -433,241 +433,249 @@ columna_crosstab = st.sidebar.selectbox(
     key="crosstab_col",
 )
 
-# =========================================================
-# 7) FILTRADO Y RESUMEN
-# =========================================================
-respuestas = df[pregunta_sel].dropna().astype(str).str.strip()
-if palabra_clave:
-    respuestas = respuestas[respuestas.str.contains(palabra_clave, case=False)]
+tab1, tab2, tab3 = st.tabs(["Pestaña 1", "Pestaña 2", "Pestaña 3"])
 
-st.subheader(f"Pregunta seleccionada: {pregunta_sel}")
-st.markdown(f"- Total de respuestas: **{len(respuestas)}**")
-st.markdown(f"- Respuestas únicas: **{respuestas.nunique()}**")
-if not respuestas.empty:
-    st.markdown(f"- Respuesta más común: **{respuestas.value_counts().idxmax()}**")
+with tab1:
+    # =========================================================
+    # 7) FILTRADO Y RESUMEN
+    # =========================================================
+    respuestas = df[pregunta_sel].dropna().astype(str).str.strip()
+    if palabra_clave:
+        respuestas = respuestas[respuestas.str.contains(palabra_clave, case=False)]
 
-# =========================================================
-# 8) TABLA + SUGERENCIAS
-# =========================================================
-st.subheader("📄 Respuestas filtradas")
-df_sug = None
-enunciado_match = None
+    st.subheader(f"Pregunta seleccionada: {pregunta_sel}")
+    st.markdown(f"- Total de respuestas: **{len(respuestas)}**")
+    st.markdown(f"- Respuestas únicas: **{respuestas.nunique()}**")
+    if not respuestas.empty:
+        st.markdown(f"- Respuesta más común: **{respuestas.value_counts().idxmax()}**")
 
-if usar_sugerencias and not respuestas.empty:
-    df_sug, enunciado_match = sugerir_opciones(respuestas, pregunta_sel, umbral)
-    df_mostrar = df_sug if mostrar_score else df_sug.drop(columns=["Similitud"])
-    st.dataframe(df_mostrar.reset_index(drop=True), use_container_width=True)
-    if enunciado_match:
-        st.caption(f"🔗 Banco embebido usado: “{enunciado_match}”")
-else:
-    st.dataframe(respuestas.reset_index(drop=True).to_frame(name="Respuesta"), use_container_width=True)
+    # =========================================================
+    # 8) TABLA + SUGERENCIAS
+    # =========================================================
+    st.subheader("📄 Respuestas filtradas")
+    df_sug = None
+    enunciado_match = None
 
-# =========================================================
-# 9) KPIs + GRÁFICAS basadas en Opción sugerida
-# =========================================================
-conteo = None
-pareto_df = None
-resumen_sug_df = None
-crosstab_df = None
-
-def serie_sugerida_limpia(df_sug_):
-    s = df_sug_["Opción sugerida"].dropna().astype(str).str.strip()
-    if excluir_otra:
-        s = s[s != "Otra (especifique)"]
-    return s
-
-if usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns and not df_sug.empty:
-    serie_sug = serie_sugerida_limpia(df_sug)
-
-    # KPIs
-    total_resp = len(df_sug)
-    total_analizadas = len(serie_sug)
-    cobertura = 100.0 * (total_analizadas / total_resp) if total_resp else 0.0
-    top_opt = serie_sug.value_counts().idxmax() if not serie_sug.empty else "(sin datos)"
-    top_pct = 100.0 * (serie_sug.value_counts(normalize=True).iloc[0]) if not serie_sug.empty else 0.0
-    otras_pct = 100.0 * (df_sug["Opción sugerida"].eq("Otra (especifique)").mean())
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Respuestas analizadas", f"{total_analizadas:,}")
-    c2.metric("Cobertura análisis", f"{cobertura:.1f}%")
-    c3.metric("Opción más frecuente", top_opt)
-    c4.metric("% 'Otra (especifique)'", f"{otras_pct:.1f}%")
-
-    # Conteos completos y Top-N
-    conteo_full = serie_sug.value_counts()
-    conteo = conteo_full.head(top_n)
-    conteo.index.name = "Opción sugerida"
-
-    # Barras Top-N
-    if mostrar_bar_top and not serie_sug.empty:
-        st.subheader("📊 Frecuencia Top-N (Opción sugerida)")
-        st.bar_chart(conteo)
-
-    # Pastel Top-N
-    if mostrar_pastel and not serie_sug.empty:
-        st.subheader("🥧 Distribución (Top-N)")
-        fig, ax = plt.subplots()
-        ax.pie(conteo.values, labels=conteo.index, autopct="%1.1f%%", startangle=90)
-        ax.axis("equal")
-        st.pyplot(fig)
-
-    # Pareto
-    if mostrar_pareto and not serie_sug.empty:
-        st.subheader("📈 Pareto (Top-N)")
-        freqs = conteo.values
-        labels = list(conteo.index)
-        cum_pct = np.cumsum(freqs) / freqs.sum() * 100.0
-
-        fig, ax1 = plt.subplots()
-        ax1.bar(labels, freqs)
-        ax1.set_ylabel("Frecuencia")
-        ax1.set_xticks(range(len(labels)))
-        ax1.set_xticklabels(labels, rotation=45, ha="right")
-
-        ax2 = ax1.twinx()
-        ax2.plot(range(len(labels)), cum_pct, marker="o")
-        ax2.set_ylabel("% acumulado")
-        ax2.set_ylim(0, 110)
-        st.pyplot(fig)
-
-        # DataFrame Pareto completo (para Excel)
-        freqs_full = conteo_full.values
-        labels_full = list(conteo_full.index)
-        cum_pct_full = np.cumsum(freqs_full) / freqs_full.sum() * 100.0
-        pareto_df = pd.DataFrame({
-            "Opción sugerida": labels_full,
-            "Frecuencia": freqs_full,
-            "Porcentaje": np.round(100.0 * freqs_full / freqs_full.sum(), 2),
-            "Porcentaje_acumulado": np.round(cum_pct_full, 2),
-        })
-
-    # Heatmap (crosstab) Opción sugerida vs otra columna
-    if mostrar_heatmap and columna_crosstab != "(ninguna)":
-        if columna_crosstab in df.columns:
-            base = pd.DataFrame({
-                "opcion": serie_sugerida_limpia(df_sug),
-                "comp": df[columna_crosstab].astype(str).str.strip()
-            }).dropna()
-            if not base.empty:
-                top_op = base["opcion"].value_counts().head(top_n).index
-                top_comp = base["comp"].value_counts().head(top_n).index
-                base_fil = base[base["opcion"].isin(top_op) & base["comp"].isin(top_comp)]
-
-                crosstab_df = pd.crosstab(base_fil["opcion"], base_fil["comp"])
-                st.subheader("🗺️ Mapa de calor (Crosstab)")
-                fig, ax = plt.subplots()
-                im = ax.imshow(crosstab_df.values, aspect="auto")
-                ax.set_xticks(range(crosstab_df.shape[1]))
-                ax.set_yticks(range(crosstab_df.shape[0]))
-                ax.set_xticklabels(crosstab_df.columns, rotation=45, ha="right")
-                ax.set_yticklabels(crosstab_df.index)
-                ax.set_xlabel(columna_crosstab)
-                ax.set_ylabel("Opción sugerida")
-                fig.colorbar(im, ax=ax, label="Frecuencia")
-                st.pyplot(fig)
-            else:
-                st.info("No hay datos suficientes para el crosstab con la columna seleccionada.")
-        else:
-            st.info("Selecciona una columna válida para el crosstab.")
-
-# =========================================================
-# 10) NUBE DE PALABRAS (limpia)
-# =========================================================
-if mostrar_nube and not respuestas.empty:
-    st.subheader("☁️ Nube de palabras (palabras clave)")
-    # Base para la nube: opción sugerida (si disponible) o respuestas originales
-    if nube_usar_sugerida and usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns:
-        serie_nube = df_sug["Opción sugerida"]
+    if usar_sugerencias and not respuestas.empty:
+        df_sug, enunciado_match = sugerir_opciones(respuestas, pregunta_sel, umbral)
+        df_mostrar = df_sug if mostrar_score else df_sug.drop(columns=["Similitud"])
+        st.dataframe(df_mostrar.reset_index(drop=True), use_container_width=True)
+        if enunciado_match:
+            st.caption(f"🔗 Banco embebido usado: “{enunciado_match}”")
     else:
-        serie_nube = respuestas
+        st.dataframe(respuestas.reset_index(drop=True).to_frame(name="Respuesta"), use_container_width=True)
 
-    stop_dynamic = set([s.strip().lower() for s in extra_stop.split(",") if s.strip()])
-    stopwords = STOPWORDS_ES.union(stop_dynamic)
-
-    tokens = []
-    for txt in serie_nube.astype(str).tolist():
-        for w in re.findall(r"\b[\wáéíóúñüÁÉÍÓÚÑÜ]+\b", txt.lower()):
-            if w.isdigit():
-                continue
-            if len(w) < int(min_len):
-                continue
-            if w in stopwords:
-                continue
-            tokens.append(w)
-
-    if len(tokens) == 0:
-        st.info("No hay palabras clave después de aplicar stopwords y filtros.")
-    else:
-        texto_limpio = " ".join(tokens)
-        wc = WordCloud(width=800, height=400, background_color="white",
-                       stopwords=stopwords, collocations=False).generate(texto_limpio)
-        fig, ax = plt.subplots()
-        ax.imshow(wc, interpolation='bilinear')
-        ax.axis("off")
-        st.pyplot(fig)
-
-# =========================================================
-# 11) CLUSTERING (opcional, sobre respuestas originales)
-# =========================================================
-df_clusters_export = None
-if mostrar_cluster and not respuestas.empty:
-    st.subheader("🤖 Agrupación semántica de respuestas similares")
-    encoder = get_encoder()
-    embeddings = encoder.encode(respuestas.tolist(), convert_to_numpy=True)
-    kmeans = KMeans(n_clusters=num_clusters, random_state=42, n_init=10)
-    grupos = kmeans.fit_predict(embeddings)
-    df_clusters = pd.DataFrame({"Respuesta": respuestas.values, "Grupo": grupos})
-    for g in sorted(df_clusters["Grupo"].unique()):
-        st.markdown(f"### 🧩 Grupo {g + 1}")
-        for r in df_clusters[df_clusters["Grupo"] == g]["Respuesta"].head(5):
-            st.markdown(f"- {r}")
-        if len(df_clusters[df_clusters["Grupo"] == g]) > 5:
-            st.markdown("...")
-    df_clusters_export = df_clusters
-
-# =========================================================
-# 12) EXCEL ENRIQUECIDO
-# =========================================================
-meta = {
-    "Pregunta seleccionada": str(pregunta_sel),
-    "Filtro palabra clave": palabra_clave or "(sin filtro)",
-    "Umbral sugerencia": umbral if usar_sugerencias else "(no aplicado)",
-    "Banco embebido (match)": enunciado_match or "(no disponible)",
-    "Total respuestas": len(respuestas),
-    "Respuestas únicas": respuestas.nunique()
-}
-
-# Resumen por opción sugerida (para Excel)
-if usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns and not df_sug.empty:
-    serie_export = df_sug["Opción sugerida"].dropna().astype(str).str.strip()
-    if excluir_otra:
-        serie_export = serie_export[serie_export != "Otra (especifique)"]
-    if not serie_export.empty:
-        conteo_export = serie_export.value_counts()
-        resumen_sug_df = pd.DataFrame({
-            "Opción sugerida": conteo_export.index,
-            "Frecuencia": conteo_export.values,
-            "Porcentaje": np.round(100.0 * conteo_export.values / conteo_export.values.sum(), 2)
-        })
-else:
+    # =========================================================
+    # 9) KPIs + GRÁFICAS basadas en Opción sugerida
+    # =========================================================
+    conteo = None
+    pareto_df = None
     resumen_sug_df = None
+    crosstab_df = None
 
-excel_bytes = generar_excel_enriquecido(
-    respuestas,
-    df_sugerencias=df_sug if usar_sugerencias else None,
-    conteo_top=conteo,                 # Serie del top usado en la barra
-    df_clusters=df_clusters_export,
-    metadatos=meta,
-    resumen_sug=resumen_sug_df,        # Conteo completo y %
-    pareto_df=pareto_df,               # Pareto completo
-    crosstab_df=crosstab_df            # Crosstab si se generó
-)
+    def serie_sugerida_limpia(df_sug_):
+        s = df_sug_["Opción sugerida"].dropna().astype(str).str.strip()
+        if excluir_otra:
+            s = s[s != "Otra (especifique)"]
+        return s
 
-st.download_button(
-    label="💾 Descargar Excel enriquecido",
-    data=excel_bytes,
-    file_name="analisis_encuesta_PESV.xlsx",
-    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-)
+    if usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns and not df_sug.empty:
+        serie_sug = serie_sugerida_limpia(df_sug)
 
-st.success("Listo ✅. Análisis y gráficas basadas en la 'Opción sugerida' agregados y exportados al Excel.")
+        # KPIs
+        total_resp = len(df_sug)
+        total_analizadas = len(serie_sug)
+        cobertura = 100.0 * (total_analizadas / total_resp) if total_resp else 0.0
+        top_opt = serie_sug.value_counts().idxmax() if not serie_sug.empty else "(sin datos)"
+        otras_pct = 100.0 * (df_sug["Opción sugerida"].eq("Otra (especifique)").mean())
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Respuestas analizadas", f"{total_analizadas:,}")
+        c2.metric("Cobertura análisis", f"{cobertura:.1f}%")
+        c3.metric("Opción más frecuente", top_opt)
+        c4.metric("% 'Otra (especifique)'", f"{otras_pct:.1f}%")
+
+        # Conteos completos y Top-N
+        conteo_full = serie_sug.value_counts()
+        conteo = conteo_full.head(top_n)
+        conteo.index.name = "Opción sugerida"
+
+        # Barras Top-N
+        if mostrar_bar_top and not serie_sug.empty:
+            st.subheader("📊 Frecuencia Top-N (Opción sugerida)")
+            st.bar_chart(conteo)
+
+        # Pastel Top-N
+        if mostrar_pastel and not serie_sug.empty:
+            st.subheader("🥧 Distribución (Top-N)")
+            fig, ax = plt.subplots()
+            ax.pie(conteo.values, labels=conteo.index, autopct="%1.1f%%", startangle=90)
+            ax.axis("equal")
+            st.pyplot(fig)
+
+        # Pareto
+        if mostrar_pareto and not serie_sug.empty:
+            st.subheader("📈 Pareto (Top-N)")
+            freqs = conteo.values
+            labels = list(conteo.index)
+            cum_pct = np.cumsum(freqs) / freqs.sum() * 100.0
+
+            fig, ax1 = plt.subplots()
+            ax1.bar(labels, freqs)
+            ax1.set_ylabel("Frecuencia")
+            ax1.set_xticks(range(len(labels)))
+            ax1.set_xticklabels(labels, rotation=45, ha="right")
+
+            ax2 = ax1.twinx()
+            ax2.plot(range(len(labels)), cum_pct, marker="o")
+            ax2.set_ylabel("% acumulado")
+            ax2.set_ylim(0, 110)
+            st.pyplot(fig)
+
+            # DataFrame Pareto completo (para Excel)
+            freqs_full = conteo_full.values
+            labels_full = list(conteo_full.index)
+            cum_pct_full = np.cumsum(freqs_full) / freqs_full.sum() * 100.0
+            pareto_df = pd.DataFrame({
+                "Opción sugerida": labels_full,
+                "Frecuencia": freqs_full,
+                "Porcentaje": np.round(100.0 * freqs_full / freqs_full.sum(), 2),
+                "Porcentaje_acumulado": np.round(cum_pct_full, 2),
+            })
+
+        # Heatmap (crosstab) Opción sugerida vs otra columna
+        if mostrar_heatmap and columna_crosstab != "(ninguna)":
+            if columna_crosstab in df.columns:
+                base = pd.DataFrame({
+                    "opcion": serie_sugerida_limpia(df_sug),
+                    "comp": df[columna_crosstab].astype(str).str.strip()
+                }).dropna()
+                if not base.empty:
+                    top_op = base["opcion"].value_counts().head(top_n).index
+                    top_comp = base["comp"].value_counts().head(top_n).index
+                    base_fil = base[base["opcion"].isin(top_op) & base["comp"].isin(top_comp)]
+
+                    crosstab_df = pd.crosstab(base_fil["opcion"], base_fil["comp"])
+                    st.subheader("🗺️ Mapa de calor (Crosstab)")
+                    fig, ax = plt.subplots()
+                    im = ax.imshow(crosstab_df.values, aspect="auto")
+                    ax.set_xticks(range(crosstab_df.shape[1]))
+                    ax.set_yticks(range(crosstab_df.shape[0]))
+                    ax.set_xticklabels(crosstab_df.columns, rotation=45, ha="right")
+                    ax.set_yticklabels(crosstab_df.index)
+                    ax.set_xlabel(columna_crosstab)
+                    ax.set_ylabel("Opción sugerida")
+                    fig.colorbar(im, ax=ax, label="Frecuencia")
+                    st.pyplot(fig)
+                else:
+                    st.info("No hay datos suficientes para el crosstab con la columna seleccionada.")
+            else:
+                st.info("Selecciona una columna válida para el crosstab.")
+
+    # =========================================================
+    # 10) NUBE DE PALABRAS (limpia)
+    # =========================================================
+    if mostrar_nube and not respuestas.empty:
+        st.subheader("☁️ Nube de palabras (palabras clave)")
+        # Base para la nube: opción sugerida (si disponible) o respuestas originales
+        if nube_usar_sugerida and usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns:
+            serie_nube = df_sug["Opción sugerida"]
+        else:
+            serie_nube = respuestas
+
+        stop_dynamic = set([s.strip().lower() for s in extra_stop.split(",") if s.strip()])
+        stopwords = STOPWORDS_ES.union(stop_dynamic)
+
+        tokens = []
+        for txt in serie_nube.astype(str).tolist():
+            for w in re.findall(r"\b[\wáéíóúñüÁÉÍÓÚÑÜ]+\b", txt.lower()):
+                if w.isdigit():
+                    continue
+                if len(w) < int(min_len):
+                    continue
+                if w in stopwords:
+                    continue
+                tokens.append(w)
+
+        if len(tokens) == 0:
+            st.info("No hay palabras clave después de aplicar stopwords y filtros.")
+        else:
+            texto_limpio = " ".join(tokens)
+            wc = WordCloud(width=800, height=400, background_color="white",
+                           stopwords=stopwords, collocations=False).generate(texto_limpio)
+            fig, ax = plt.subplots()
+            ax.imshow(wc, interpolation='bilinear')
+            ax.axis("off")
+            st.pyplot(fig)
+
+    # =========================================================
+    # 11) CLUSTERING (opcional, sobre respuestas originales)
+    # =========================================================
+    df_clusters_export = None
+    if mostrar_cluster and not respuestas.empty:
+        st.subheader("🤖 Agrupación semántica de respuestas similares")
+        encoder = get_encoder()
+        embeddings = encoder.encode(respuestas.tolist(), convert_to_numpy=True)
+        kmeans = KMeans(n_clusters=num_clusters, random_state=42, n_init=10)
+        grupos = kmeans.fit_predict(embeddings)
+        df_clusters = pd.DataFrame({"Respuesta": respuestas.values, "Grupo": grupos})
+        for g in sorted(df_clusters["Grupo"].unique()):
+            st.markdown(f"### 🧩 Grupo {g + 1}")
+            for r in df_clusters[df_clusters["Grupo"] == g]["Respuesta"].head(5):
+                st.markdown(f"- {r}")
+            if len(df_clusters[df_clusters["Grupo"] == g]) > 5:
+                st.markdown("...")
+        df_clusters_export = df_clusters
+
+    # =========================================================
+    # 12) EXCEL ENRIQUECIDO
+    # =========================================================
+    meta = {
+        "Pregunta seleccionada": str(pregunta_sel),
+        "Filtro palabra clave": palabra_clave or "(sin filtro)",
+        "Umbral sugerencia": umbral if usar_sugerencias else "(no aplicado)",
+        "Banco embebido (match)": enunciado_match or "(no disponible)",
+        "Total respuestas": len(respuestas),
+        "Respuestas únicas": respuestas.nunique()
+    }
+
+    # Resumen por opción sugerida (para Excel)
+    if usar_sugerencias and df_sug is not None and "Opción sugerida" in df_sug.columns and not df_sug.empty:
+        serie_export = df_sug["Opción sugerida"].dropna().astype(str).str.strip()
+        if excluir_otra:
+            serie_export = serie_export[serie_export != "Otra (especifique)"]
+        if not serie_export.empty:
+            conteo_export = serie_export.value_counts()
+            resumen_sug_df = pd.DataFrame({
+                "Opción sugerida": conteo_export.index,
+                "Frecuencia": conteo_export.values,
+                "Porcentaje": np.round(100.0 * conteo_export.values / conteo_export.values.sum(), 2)
+            })
+    else:
+        resumen_sug_df = None
+
+    excel_bytes = generar_excel_enriquecido(
+        respuestas,
+        df_sugerencias=df_sug if usar_sugerencias else None,
+        conteo_top=conteo,                 # Serie del top usado en la barra
+        df_clusters=df_clusters_export,
+        metadatos=meta,
+        resumen_sug=resumen_sug_df,        # Conteo completo y %
+        pareto_df=pareto_df,               # Pareto completo
+        crosstab_df=crosstab_df            # Crosstab si se generó
+    )
+
+    st.download_button(
+        label="💾 Descargar Excel enriquecido",
+        data=excel_bytes,
+        file_name="analisis_encuesta_PESV.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+    st.success("Listo ✅. Análisis y gráficas basadas en la 'Opción sugerida' agregados y exportados al Excel.")
+
+with tab2:
+    st.info("Contenido disponible próximamente.")
+
+with tab3:
+    st.info("Contenido disponible próximamente.")
